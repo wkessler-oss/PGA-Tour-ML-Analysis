@@ -15,42 +15,36 @@ library(rpart.plot)
 
 # Data Sets
 ```{r}
-
-# 1. Course Data
 course_url <- "https://raw.githubusercontent.com/wkessler-oss/PGA-Tour-ML-Analysis/main/Course%20Data.csv"
 course_data <- read_csv(course_url)
 
-# 2. Player Data
-master_url <- "https://raw.githubusercontent.com/wkessler-oss/PGA-Tour-ML-Analysis/main/PGA_2025_Master.csv"
-pga_master <- read_csv(master_url)
+# 2. Load pga_sg.csv directly from GitHub
+master_url <- "https://raw.githubusercontent.com/wkessler-oss/PGA-Tour-ML-Analysis/main/pga_sg.csv"
 
-pga_master <- pga_master %>%
+pga_master <- read_csv(master_url) %>%
+  filter(no_cut == 0) %>%
+  rename(
+    total           = strokes,
+    rounds          = n_rounds,
+    finish_pos      = pos,
+    tournament_name = `tournament name`,
+    course_name     = course
+  ) %>%
   mutate(
-    # Clean to_par
-    to_par = case_when(
-      to_par == "E" ~ "0",
-      TRUE ~ to_par
-    ),
-    to_par = as.numeric(to_par),
-    
-    # Convert all round scores and total to numeric
-    r1    = as.numeric(r1),
-    r2    = as.numeric(r2),
-    r3    = as.numeric(r3),
-    r4    = as.numeric(r4),
-    total = as.numeric(total)
+    to_par     = total - hole_par,
+    cut_status = ifelse(made_cut == 1, "Made Cut", "Missed Cut"),
+    course_clean = str_trim(str_remove(course_name, " - .*$"))
   )
 
-# Make sure it came in correctly
-head(course_data)
-head(pga_master)
+table(pga_master$cut_status)
+
 ```
 ### Dimensions
 ```{r}
 dim(course_data)
 dim(pga_master)
 ```
-The player dataset contains 1,755 rows and 19 columns. Each row represents one player’s participation in a particular tournament during the 2025 season. The columns describe the player, tournament, course, finishing position, individual round scores, total score, score relative to par, and strokes-gained performance. Players appear in multiple rows because they compete in multiple tournaments.
+The player dataset contains 27,497 rows and 24 columns. Each row represents one player’s participation in a particular tournament during the 2025 season. The columns describe the player, tournament, course, finishing position, individual round scores, total score, score relative to par, and strokes-gained performance. Players appear in multiple rows because they compete in multiple tournaments.
 
 The course dataset contains 111 rows and 32 columns. Each row represents a golf course or a specific course setup, since some courses have separate entries for different events or par configurations. The columns describe course characteristics and playing statistics, including par, yardage, adjusted scoring, adjusted driving distance, driving accuracy, fairway width, and greens in regulation.
 
@@ -89,7 +83,7 @@ colnames(course_data)
 ## Looking For Outliers
 ```{r}
 pga_master %>%
-  select(r1, r2, r3, r4, total, to_par, sg_total, sg_ott, sg_app, sg_arg, sg_putt, sg_rounds) %>%
+  select(any_of(c("r1", "r2", "r3", "r4", "total", "to_par", "sg_total", "sg_ott", "sg_app", "sg_arg", "sg_putt"))) %>%
   pivot_longer(
     cols = everything(),
     names_to = "variable",
@@ -118,7 +112,7 @@ pga_master %>%
 # Plotting
 ```{r}
 ggplot(data = pga_master, aes(x = sg_ott, y = sg_app)) +
-  geom_point(alpha = 0.4) +
+  geom_point(alpha = 0.12) +
   labs(
     title = "Strokes Gained: Off-the-Tee vs. Approach",
     x = "Strokes Gained: Off-the-Tee (Driving)",
@@ -131,7 +125,7 @@ ggplot(data = pga_master, aes(x = sg_ott, y = sg_app)) +
 
 ```{r}
 pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
+  inner_join(course_data, by = c("course_clean" = "course")) %>%
   ggplot(aes(x = adj_driving_distance, y = sg_ott)) +
   geom_point(alpha = 0.3, color = "red") +
   labs(
@@ -145,7 +139,7 @@ pga_master %>%
 
 ```{r}
 pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
+  inner_join(course_data, by = c("course_clean" = "course")) %>%
   group_by(player) %>%
   summarise(
     avg_course_dist = mean(adj_driving_distance, na.rm = TRUE),
@@ -174,7 +168,7 @@ pga_master %>%
 ```{r}
 
 pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
+  inner_join(course_data, by = c("course_clean" = "course")) %>%
   group_by(player) %>%
   summarise(
     avg_course_dist = mean(adj_driving_distance, na.rm = TRUE),
@@ -186,7 +180,11 @@ pga_master %>%
   filter(events >= 5) %>%
   ggplot(aes(x = avg_course_dist, y = avg_to_par)) +
   geom_point(aes(color = avg_sg_ott, size = events), alpha = 0.85) +
-  geom_text_repel(aes(label = player), max.overlaps = 12, size = 3) +
+  geom_text_repel(
+    data = ~ filter(.x, rank(avg_to_par) <= 8 | rank(desc(avg_to_par)) <= 5),
+    aes(label = player),
+    size = 3
+  )+
   scale_y_reverse() + # Reverse axis: lower score to par is better
   scale_color_gradient(low = "orange", high = "darkgreen", name = "Avg SG: OTT") +
   labs(
@@ -202,7 +200,7 @@ pga_master %>%
 
 ```{r}
 player_summary <- pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
+  inner_join(course_data, by = c("course_clean" = "course")) %>%
   group_by(player) %>%
   summarise(
     avg_course_dist = mean(adj_driving_distance, na.rm = TRUE),
@@ -221,13 +219,12 @@ player_summary <- pga_master %>%
   geom_density_2d()
 
   ggplot(data = player_summary, mapping = aes(x = avg_course_dist, y = avg_sg_ott)) +
-  geom_point() +
-  geom_smooth() +
+  geom_point(alpha = 0.6) +
+  geom_density2d() +
   labs(
-    title = "Average Course Driving Distance vs Players Strokes Gained Of-the-Tee",
+    title = "Density: Course Driving Distance vs. Player SG: Off-the-Tee",
     x = "Average Course Driving Distance (Yards)",
-    y = "Average Strokes Gained: Off-the-Tee",
-    size = "Events Played"
+    y = "Average Strokes Gained: Off-the-Tee"
   ) +
   theme_bw()
 
@@ -236,21 +233,14 @@ player_summary <- pga_master %>%
 
 
 ```{r}
-pga_master <- pga_master %>%
-  mutate(
-    cut_status = case_when(
-      finish_pos == "CUT" ~ "Missed Cut", 
-      is.na(finish_pos) ~ NA_character_, 
-      TRUE ~ "Made Cut"
-    )
-  ) 
+
   
   ggplot(pga_master, aes(x=as.factor(cut_status), y = sg_ott))+
   geom_boxplot() +
   labs( 
-    title = "Off-the-Tea performance by Cut Status", 
+    title = "Off-the-Tee performance by Cut Status", 
     x = "Cut Status", 
-    y = "Strokes gained: Off-the-Tea"
+    y = "Strokes gained: Off-the-Tee"
     )+
     theme_bw()
   
@@ -263,129 +253,6 @@ pga_master <- pga_master %>%
 
 # PART 3
 
-
-# Decision Tree
-## Tree Preperation
-```{r}
-
-tree_data <- pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
-  select(
-    cut_status,
-    sg_ott,
-    sg_app,
-    sg_arg,
-    sg_putt,
-    adj_driving_distance) %>%
-  drop_na() %>%
-  mutate(cut_status = as.factor(cut_status))
-```
-
-## Training Data and Fitting Model
-```{r}
-set.seed(888)
-
-data_split <- initial_split(tree_data, prop = 0.80, strata = cut_status)
-
-train_data <- training(data_split)
-test_data  <- testing(data_split)
-
-train_data_pretty <- train_data %>%
-  rename(
-    `SG: Off the Tee`         = sg_ott,
-    `SG: Approach`            = sg_app,
-    `SG: Around the Green`    = sg_arg,
-    `SG: Putting`             = sg_putt,
-    `Course Driving Distance` = adj_driving_distance)
-
-tree_fit <- tree_spec %>%
-  fit(cut_status ~ ., data = train_data_pretty)
-```
-
-## Tree Visualization
-```{r, fig.width=14, fig.height=10}
-tree_fit %>%
-  extract_fit_engine() %>%
-  rpart.plot(
-    type = 4,
-    extra = 104,
-    under = TRUE,
-    faclen = 0,
-    main = "Decision Tree: PGA Tour Cut Status")
-```
-## Evaluating Fit
-```{r}
-test_data_pretty <- test_data %>%
-  rename(
-    `SG: Off the Tee`         = sg_ott,
-    `SG: Approach`            = sg_app,
-    `SG: Around the Green`    = sg_arg,
-    `SG: Putting`             = sg_putt,
-    `Course Driving Distance` = adj_driving_distance)
-
-results <- test_data_pretty %>%
-  bind_cols(predict(tree_fit, test_data_pretty)) %>%
-  bind_cols(predict(tree_fit, test_data_pretty, type = "prob"))
-
-results %>%
-  conf_mat(truth = cut_status, estimate = .pred_class)
-
-results %>%
-  metrics(truth = cut_status, estimate = .pred_class)
-```
-
-## Hyperparameter Tuning
-```{r}
-tune_spec <- decision_tree(
-  cost_complexity = tune(),
-  tree_depth = tune(),
-  min_n = tune()) %>%
-  set_engine("rpart") %>%
-  set_mode("classification")
-
-set.seed(123)
-folds <- vfold_cv(train_data, v = 5, strata = cut_status)
-
-tune_res <- tune_grid(
-  tune_spec,
-  cut_status ~ .,
-  resamples = folds,
-  grid = 10)
-
-best_tree <- tune_res %>%
-  select_best(metric = "accuracy")
-
-final_fit <- tune_spec %>%
-  finalize_model(best_tree) %>%
-  fit(cut_status ~ ., data = train_data)
-```
-
-## Plotting the Tuned Tree
-```{r}
-
-fit_engine <- extract_fit_engine(final_fit)
-
-var_map <- c(
-  "sg_ott"               = "SG: Off the Tee",
-  "sg_app"               = "SG: Approach",
-  "sg_arg"               = "SG: Around the Green",
-  "sg_putt"              = "SG: Putting",
-  "adj_driving_distance" = "Course Driving Distance")
-
-fit_engine$frame$var <- ifelse(
-  fit_engine$frame$var %in% names(var_map),
-  var_map[fit_engine$frame$var],
-  fit_engine$frame$var)
-
-rpart.plot(
-  fit_engine,
-  type = 4,
-  extra = 104,
-  under = TRUE,
-  faclen = 0,
-  main = "Tuned Decision Tree: PGA Tour Cut Status")
-```
-
 ## Analysis Approach
 To predict whether a PGA Tour player will make or miss the cut based on player performance metrics and course characteristics, we implement a supervised learning. The analysis is set up using the tidymodels to ensure a good modeling workflow. First, we set a seed to ensure complete reproducibility. The dataset is split into an 80% training set and a 20% testing set using sampling on the target variable (cut_status). To guard against overfitting and reliably evaluate model generalization, we employ 5-fold cross-validation on the training set. For model optimization, hyperparameter tuning focuses on decision tree complexity using grid search (tune_grid()), evaluating variations in cost_complexity, tree_depth, and min_n across 10 candidate parameter combinations to maximize classification accuracy and area under the ROC curve (ROC AUC).
 
@@ -393,7 +260,8 @@ To predict whether a PGA Tour player will make or miss the cut based on player p
 
 ```{r}
 model_data <- pga_master %>%
-  inner_join(course_data, by = c("course_name" = "course")) %>%
+  mutate(course_clean = str_trim(str_remove(course_name, " - .*$"))) %>%
+  inner_join(course_data, by = c("course_clean" = "course")) %>%
   select(
     cut_status,
     sg_ott,
@@ -437,7 +305,7 @@ conf_mat(baseline_results, truth = cut_status, estimate = .pred_class)
 ### Baseline Model Analysis
 For our baseline model, we fitted a binary logistic regression predicting cut status using core golf metrics: Strokes Gained Off-the-Tee Strokes Gained on approach 
 
-On the test dataset (259 observations), the baseline model achieved an accuracy of ~79.5%. While the model correctly identified 184 players who made the cut, it struggled significantly with identifying players who missed the cut—misclassifying 42 missed-cut players as having made the cut (False Positives) and only correctly identifying 22 missed cuts. This baseline demonstrates that while long-game hitting stats offers initial predictive power, linear golf metrics alone are insufficient for classifying cut-line decisions.
+On the test dataset (2137 observations), the baseline model achieved an accuracy of ~70.5%. While the model correctly identified 887 players who made the cut, it struggled significantly with identifying players who missed the cut—misclassifying 382 missed-cut players as having made the cut (False Positives) and only correctly identifying 620 missed cuts. This baseline demonstrates that while long-game hitting stats offers initial predictive power, linear golf metrics alone are insufficient for classifying cut-line decisions.
 
 
 ## Advanced Model Fit
@@ -460,13 +328,20 @@ tune_wf <- workflow() %>%
   add_recipe(tree_recipe) %>%
   add_model(tune_spec)
 
+tree_grid <- grid_regular(
+  cost_complexity(),
+  tree_depth(range = c(2L, 4L)),
+  min_n(range = c(50L, 200L)),
+  levels = 3
+)
+
 set.seed(888)
 folds <- vfold_cv(train_data, v = 5, strata = cut_status)
 
 tune_res <- tune_grid(
   tune_wf,
   resamples = folds,
-  grid = 10,
+  grid = tree_grid,
   metrics = metric_set(accuracy, roc_auc)
 )
 
@@ -486,7 +361,7 @@ conf_mat(tree_results, truth = cut_status, estimate = .pred_class)
 ### Advanced Fit Analysis
 To capture non-linear relationships and short-game dynamics, we expanded our feature set to include short-game performance (Strokes Gained Around-the-Green `sg_arg` and Strokes Gained on Putting `sg_putt`) alongside course characteristics (`adj_driving_distance`). We trained a Decision Tree (`decision_tree()`) engine using `rpart` and tuned hyperparameters across a v = 5, 5-fold cross-validation.
 
-Hyperparameter tuning selected a good parameter set that balanced tree depth and split thresholds to prevent overfitting. On the test set, the advanced model significantly improved detection of missed cuts, correctly identifying 42 missed-cut players while maintaining high overall accuracy (~83.8%). Integrating short-game performance and course-level factors allowed the decision tree to capture non-linear thresholds where strong putting or other on the field playing compensates for average driving distance.
+Hyperparameter tuning selected a good parameter set that balanced tree depth and split thresholds to prevent overfitting. On the test set, the advanced model significantly improved detection of missed cuts, correctly identifying 821 missed-cut players while maintaining high overall accuracy (~82.1%). Integrating short-game performance and course-level factors allowed the decision tree to capture non-linear thresholds where strong putting or other on the field playing compensates for average driving distance.
 
 ## Model Evaluation
 
