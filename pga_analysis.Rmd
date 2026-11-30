@@ -422,9 +422,9 @@ The ROC curve comparison demonstrates that the Advanced Tuned Decision Tree outp
 
 Despite these improvements, systematic classification errors remain on the cut boundary:
 
-False Positives (22 instances)
+False Positives (292 instances)
 
-False Negatives (20 instances)
+False Negatives (145 instances)
 
 ### Limitations
 PGA Tour cut lines are highly sensitive to dynamic, unmodeled variables such as weather changes, player fatigue, and pressure. Future iterations should incorporate player historical performance on specific course setups and multi-round scoring variance.
